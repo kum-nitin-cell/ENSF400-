@@ -12,7 +12,7 @@ export const getGeminiModel = () => {
       console.warn("Gemini API key is missing. Using mocked response.");
       return getMockModel();
   }
-  return genAI.getGenerativeModel({ model: "gemini-1.5-pro-latest" });
+  return genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 };
 
 export const getGeminiFlashModel = () => {
@@ -20,7 +20,7 @@ export const getGeminiFlashModel = () => {
         console.warn("Gemini API key is missing. Using mocked response.");
         return getMockModel();
     }
-    return genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
+    return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
 };
 
 // Fallback mock model in case of missing API key during early frontend dev

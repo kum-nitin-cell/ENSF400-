@@ -13,54 +13,54 @@ import HistoryPage from './pages/HistoryPage';
 import SessionSummaryPage from './pages/SessionSummaryPage';
 
 function App() {
-  return (
-    <AuthProvider>
-      <Router>
-        <Routes>
-          <Route path="/auth" element={<AuthPage />} />
-          
-          <Route path="/dashboard" element={
-            <ProtectedRoute>
-              <Layout><DashboardPage /></Layout>
-            </ProtectedRoute>
-          } />
+   return (
+      <AuthProvider>
+         <Router>
+            <Routes>
+               <Route path="/auth" element={<AuthPage />} />
 
-          <Route path="/setup" element={
-             <ProtectedRoute>
-                <InterviewSetupPage />
-             </ProtectedRoute>
-          }/>
-          
-          <Route path="/session/:id" element={
-             <ProtectedRoute>
-                <div className="p-8">Session</div>
-             </ProtectedRoute>
-          }/>
+               <Route path="/dashboard" element={
+                  <ProtectedRoute>
+                     <Layout><DashboardPage /></Layout>
+                  </ProtectedRoute>
+               } />
 
-          <Route path="/summary/:id" element={
-             <ProtectedRoute>
-                <div className="p-8">Summary</div>
-             </ProtectedRoute>
-          }/>
+               <Route path="/setup" element={
+                  <ProtectedRoute>
+                     <Layout><InterviewSetupPage /></Layout>
+                  </ProtectedRoute>
+               } />
 
-          <Route path="/profile" element={
-             <ProtectedRoute>
-                <ProfilePage />
-             </ProtectedRoute>
-          }/>
+               <Route path="/session/:id" element={
+                  <ProtectedRoute>
+                     <Layout><InterviewSessionPage /></Layout>
+                  </ProtectedRoute>
+               } />
 
-          <Route path="/history" element={
-             <ProtectedRoute>
-                <HistoryPage />
-             </ProtectedRoute>
-          }/>
+               <Route path="/summary/:id" element={
+                  <ProtectedRoute>
+                     <Layout><SessionSummaryPage /></Layout>
+                  </ProtectedRoute>
+               } />
 
-          {/* Default redirect to dashboard */}
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </Router>
-    </AuthProvider>
-  );
+               <Route path="/profile" element={
+                  <ProtectedRoute>
+                     <Layout><ProfilePage /></Layout>
+                  </ProtectedRoute>
+               } />
+
+               <Route path="/history" element={
+                  <ProtectedRoute>
+                     <Layout><HistoryPage /></Layout>
+                  </ProtectedRoute>
+               } />
+
+               {/* Default redirect to dashboard */}
+               <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            </Routes>
+         </Router>
+      </AuthProvider>
+   );
 }
 
 export default App;
