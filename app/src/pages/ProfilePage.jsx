@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -8,6 +9,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 export default function ProfilePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [profile, setProfile] = useState(null);
 
   const [resumeText, setResumeText] = useState('');
@@ -111,8 +113,13 @@ export default function ProfilePage() {
   if (loading) return <div className="p-8 center text-muted">Loading profile...</div>;
 
   return (
-    <div className="profile-page">
-      <h2 className="mb-4">Profile & Context Documents</h2>
+    <div className="profile-page fade-in">
+      <div className="dashboard-header mb-4" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2>Manage Profile</h2>
+          <button className="btn secondary" onClick={() => navigate('/dashboard')}>
+             &larr; Back to Dashboard
+          </button>
+      </div>
       <p className="text-muted mb-4">
         Upload your resume and a target job description to give the AI context for your mock interviews.
       </p>

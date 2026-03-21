@@ -3,49 +3,36 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
 
 let genAI = null;
-if (apiKey) {
+if (apiKey && apiKey !== "YOUR_API_KEY") {
   genAI = new GoogleGenerativeAI(apiKey);
 }
 
 export const getGeminiModel = () => {
-  if (!genAI) {
-      console.warn("Gemini API key is missing. Using mocked response.");
-      return getMockModel();
-  }
-  return genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    if (!genAI) return getMockModel();
+    return genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 };
 
 export const getGeminiFlashModel = () => {
-    if (!genAI) {
-        console.warn("Gemini API key is missing. Using mocked response.");
-        return getMockModel();
-    }
-    return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
+    if (!genAI) return getMockModel();
+    return genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 };
 
-// Fallback mock model in case of missing API key during early frontend dev
+// Internal fallback mock for local dev
 const getMockModel = () => {
     return {
         generateContent: async (prompt) => {
-            await new Promise(r => setTimeout(r, 1500));
-            // Very naive check if it's asking for a question or feedback
+            await new Promise(r => setTimeout(r, 1000));
             if (prompt.toLowerCase().includes("evaluate") || prompt.toLowerCase().includes("feedback")) {
-                 return { 
-                     response: { 
-                         text: () => JSON.stringify({
-                             score: 7,
-                             strengths: ["Clear communication", "Good use of terminology"],
-                             improvements: ["Could provide more technical depth", "Use STAR method more strictly"],
-                             idealOutline: "A better answer would include: 1. Context, 2. Specific actions taken, 3. The actual result and metrics."
-                         }) 
-                     } 
-                 };
+                 return { response: { text: () => JSON.stringify({ score: 7, strengths: ["Clear"], improvements: ["Metrics"], idealOutline: "STAR" }) } };
             }
-            return {
-                response: {
-                    text: () => "This is a placeholder generated question because the Gemini API key is missing. Can you describe a time you overcame a complex technical challenge?"
-                }
-            };
+            return { response: { text: () => "Example question: Describe a technical challenge you faced." } };
         }
-    }
-}
+    };
+};
+
+// Robust helper kept for potential use in existing components
+export const robustGenerateContent = async (prompt) => {
+    const model = getGeminiFlashModel();
+    const result = await model.generateContent(prompt);
+    return result.response.text();
+};

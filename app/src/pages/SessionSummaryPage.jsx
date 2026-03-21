@@ -50,10 +50,10 @@ export default function SessionSummaryPage() {
   const topImprovements = [...new Set(allImprovements)].slice(0, 3);
 
   return (
-    <div className="summary-page">
+    <div className="summary-page fade-in">
       <div className="dashboard-header mb-4" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h2>Interview Summary</h2>
-          <Link to="/dashboard" className="btn secondary">Back to Dashboard</Link>
+          <Link to="/dashboard" className="btn secondary">&larr; Back to Dashboard</Link>
       </div>
 
       <div className="card mb-4 text-center">

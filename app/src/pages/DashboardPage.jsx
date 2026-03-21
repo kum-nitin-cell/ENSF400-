@@ -7,31 +7,60 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const [profile, setProfile] = useState(null);
   const [recentSessions, setRecentSessions] = useState([]);
+  const [stats, setStats] = useState({ total: 0, average: 0, bestCategory: 'N/A' });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadDashboardData() {
       try {
-        // Fetch profile
-        const { data: profileData, error: profileError } = await supabase
+        const { data: profileData } = await supabase
           .from('profiles')
           .select('*')
           .eq('id', user.id)
           .single();
-          
-        if (profileError && profileError.code !== 'PGRST116') throw profileError;
-        setProfile(profileData);
+        if (profileData) setProfile(profileData);
 
-        // Fetch recent sessions
-        const { data: sessionsData, error: sessionsError } = await supabase
+        // Fetch all sessions to calculate accurate stats
+        const { data: allSessions, error: sessionsError } = await supabase
           .from('interview_sessions')
           .select('id, interview_type, overall_score, created_at, status')
           .eq('user_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(5);
+          .order('created_at', { ascending: false });
 
         if (sessionsError) throw sessionsError;
-        setRecentSessions(sessionsData || []);
+
+        const sessions = allSessions || [];
+        setRecentSessions(sessions.slice(0, 5)); // show only top 5 in recent
+
+        const completed = sessions.filter(s => s.status === 'completed');
+        let avg = 0;
+        let bestCat = 'N/A';
+        
+        if (completed.length > 0) {
+          const totalScore = completed.reduce((sum, s) => sum + (s.overall_score || 0), 0);
+          avg = Math.round(totalScore / completed.length);
+
+          // Find best category natively
+          const categoryScores = {};
+          completed.forEach(s => {
+             if (!categoryScores[s.interview_type]) {
+                categoryScores[s.interview_type] = { sum: 0, count: 0 };
+             }
+             categoryScores[s.interview_type].sum += (s.overall_score || 0);
+             categoryScores[s.interview_type].count += 1;
+          });
+
+          let highestAvg = 0;
+          Object.keys(categoryScores).forEach(type => {
+              const catAvg = categoryScores[type].sum / categoryScores[type].count;
+              if (catAvg > highestAvg) {
+                  highestAvg = catAvg;
+                  bestCat = type;
+              }
+          });
+        }
+        
+        setStats({ total: completed.length, average: avg, bestCategory: bestCat });
 
       } catch (error) {
         console.error("Error loading dashboard:", error);
@@ -40,82 +69,73 @@ export default function DashboardPage() {
       }
     }
 
-    if (user) {
-      loadDashboardData();
-    }
+    if (user) loadDashboardData();
   }, [user]);
 
-  if (loading) return <div className="p-8 center text-muted">Loading dashboard...</div>;
-
-  const hasResume = !!profile?.resume_text;
-  const hasJd = !!profile?.job_description;
+  if (loading) return <div className="p-8 center text-muted">Loading your progress...</div>;
 
   return (
-    <div className="dashboard">
+    <div className="dashboard fade-in">
       <div className="dashboard-header mb-4">
-        <h2>Welcome, {profile?.full_name || user?.email}</h2>
+        <h2>Good evening, {profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0]}. Ready for your next interview practice?</h2>
       </div>
 
       <div className="dashboard-grid">
         <div className="dashboard-main">
-          {/* Quick Actions */}
-          <div className="card mb-4">
-             <h3 className="card-title">Quick Actions</h3>
-             <div className="quick-actions">
-                <Link to="/setup" className="btn primary">New Interview</Link>
-                <Link to="/profile" className="btn secondary">Manage Profile</Link>
+
+          {/* New Stats Row */}
+          <div className="status-grid" style={{ flexDirection: 'row', marginBottom: '2rem' }}>
+             <div className="status-item" style={{ flex: 1, flexDirection: 'column', alignItems: 'flex-start' }}>
+                <p className="text-muted mb-2">Total Interviews</p>
+                <h3 style={{ fontSize: '2rem', margin: 0 }}>{stats.total}</h3>
+             </div>
+             <div className="status-item" style={{ flex: 1, flexDirection: 'column', alignItems: 'flex-start' }}>
+                <p className="text-muted mb-2">Average Score</p>
+                <h3 style={{ fontSize: '2rem', margin: 0, color: 'var(--primary)' }}>{stats.average}%</h3>
+             </div>
+             <div className="status-item" style={{ flex: 1, flexDirection: 'column', alignItems: 'flex-start' }}>
+                <p className="text-muted mb-2">Strongest Area</p>
+                <h3 style={{ fontSize: '1.5rem', margin: 0, textTransform: 'capitalize' }}>{stats.bestCategory}</h3>
              </div>
           </div>
 
-          {/* Profile Status */}
-          <div className="card">
-             <h3 className="card-title">Profile Status</h3>
-             <div className="status-grid">
-               <div className={`status-item ${hasResume ? 'complete' : 'incomplete'}`}>
-                  <div className="status-icon">{hasResume ? '✓' : '!'}</div>
-                  <div className="status-text">
-                     <strong>Resume</strong>
-                     <p>{hasResume ? 'Uploaded' : 'Missing - Needed for interviews'}</p>
-                  </div>
-               </div>
-               
-               <div className={`status-item ${hasJd ? 'complete' : 'incomplete'}`}>
-                  <div className="status-icon">{hasJd ? '✓' : '!'}</div>
-                  <div className="status-text">
-                     <strong>Job Description</strong>
-                     <p>{hasJd ? 'Saved' : 'Not provided - Optional'}</p>
-                  </div>
-               </div>
-             </div>
+          <div className="card mb-4" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
+             <Link to="/setup" className="btn primary flex-1">Start New Interview</Link>
+             <Link to="/practice" className="btn secondary flex-1">Practice Question Bank</Link>
+             <Link to="/profile" className="btn secondary flex-1">Update Resume Target</Link>
           </div>
+          
+          <div className="card">
+              <h3 className="card-title">Recommended for you</h3>
+              <p className="text-muted" style={{ margin: 0 }}>
+                 <strong>Pro Tip:</strong> Based on your recent activity, try a <em>Behavioral</em> mock interview next to refine your communication skills.
+              </p>
+          </div>
+
         </div>
 
         <div className="dashboard-sidebar">
            <div className="card h-full">
-              <h3 className="card-title">Recent Sessions</h3>
+              <h3 className="card-title">Recent Activity</h3>
               {recentSessions.length === 0 ? (
-                 <div className="empty-state">
+                 <div className="empty-state text-center mt-8">
                     <p className="text-muted">No interviews yet.</p>
-                    <Link to="/setup" className="btn primary mt-4">Start your first interview</Link>
                  </div>
               ) : (
                  <div className="session-list">
                     {recentSessions.map(session => (
-                       <div key={session.id} className="session-item">
+                       <Link to={session.status === 'completed' ? `/summary/${session.id}` : `/session/${session.id}`} key={session.id} className="session-item text-main" style={{ textDecoration: 'none' }}>
                            <div className="session-info">
-                              <strong>{session.interview_type} Interview</strong>
-                              <span className="session-date">{new Date(session.created_at).toLocaleDateString()}</span>
+                               <strong>{session.interview_type} Interview</strong>
+                               <span className="session-date">{new Date(session.created_at).toLocaleDateString()}</span>
                            </div>
-                           <div className="session-score">
-                              {session.status === 'completed' 
-                                 ? <span className="score-badge">{session.overall_score || 0}/10</span> 
-                                 : <span className="status-badge">{session.status}</span>
-                              }
+                           <div className="session-score" style={{ display: 'flex', alignItems: 'center' }}>
+                               {session.status === 'completed' 
+                                  ? <span className="score-badge">{session.overall_score || 0}/10</span> 
+                                  : <span className="status-badge">{session.status}</span>
+                               }
                            </div>
-                           <div className="session-action">
-                              <Link to={`/summary/${session.id}`} className="link-button">View summary</Link>
-                           </div>
-                       </div>
+                       </Link>
                     ))}
                  </div>
               )}

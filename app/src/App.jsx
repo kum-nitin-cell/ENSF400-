@@ -11,6 +11,7 @@ import InterviewSessionPage from './pages/InterviewSessionPage';
 import ProfilePage from './pages/ProfilePage';
 import HistoryPage from './pages/HistoryPage';
 import SessionSummaryPage from './pages/SessionSummaryPage';
+import QuestionBankPage from './pages/QuestionBankPage';
 
 function App() {
    return (
@@ -46,6 +47,12 @@ function App() {
                <Route path="/profile" element={
                   <ProtectedRoute>
                      <Layout><ProfilePage /></Layout>
+                  </ProtectedRoute>
+               } />
+
+               <Route path="/practice" element={
+                  <ProtectedRoute>
+                     <Layout><QuestionBankPage /></Layout>
                   </ProtectedRoute>
                } />
 

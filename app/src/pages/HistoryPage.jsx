@@ -44,7 +44,7 @@ export default function HistoryPage() {
   if (loading) return <div className="p-8 center text-muted">Loading history...</div>;
 
   return (
-    <div className="history-page">
+    <div className="history-page fade-in">
       <div className="dashboard-header mb-4" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h2>Interview History</h2>
           <Link to="/setup" className="btn primary">New Interview</Link>

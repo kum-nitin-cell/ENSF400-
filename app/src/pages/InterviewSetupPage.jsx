@@ -81,8 +81,13 @@ export default function InterviewSetupPage() {
   const hasContext = profile?.resume_text || profile?.job_description;
 
   return (
-    <div className="setup-page" style={{ maxWidth: '600px', margin: '0 auto' }}>
-      <h2 className="mb-4">New Interview Setup</h2>
+    <div className="setup-page fade-in" style={{ maxWidth: '600px', margin: '0 auto' }}>
+      <div className="dashboard-header mb-4" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2>New Interview Setup</h2>
+          <button type="button" className="btn secondary outline" onClick={() => navigate('/dashboard')}>
+             &larr; Cancel
+          </button>
+      </div>
       
       {!hasContext && (
          <div className="alert error mb-4">
