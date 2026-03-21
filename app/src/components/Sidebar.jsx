@@ -36,6 +36,9 @@ export default function Sidebar() {
         <Link to="/profile" className={`sidebar-link ${isActive('/profile')}`}>
           Resume & Context
         </Link>
+        <Link to="/settings" className={`sidebar-link ${isActive('/settings')}`}>
+          Settings
+        </Link>
       </nav>
 
       <div className="sidebar-footer">

@@ -12,6 +12,7 @@ import ProfilePage from './pages/ProfilePage';
 import HistoryPage from './pages/HistoryPage';
 import SessionSummaryPage from './pages/SessionSummaryPage';
 import QuestionBankPage from './pages/QuestionBankPage';
+import SettingsPage from './pages/SettingsPage';
 
 function App() {
    return (
@@ -59,6 +60,12 @@ function App() {
                <Route path="/history" element={
                   <ProtectedRoute>
                      <Layout><HistoryPage /></Layout>
+                  </ProtectedRoute>
+               } />
+
+               <Route path="/settings" element={
+                  <ProtectedRoute>
+                     <Layout><SettingsPage /></Layout>
                   </ProtectedRoute>
                } />
 
