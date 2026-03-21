@@ -1,582 +1,488 @@
 # AI Mock Interview App — Implementation Roadmap
 
-**Tech Stack:** React (frontend), Supabase (auth + database), Google Gemini API (AI), PDF.js (parsing)
+**Tech Stack:** Vite + React 19, Supabase (auth + Postgres), Google Gemini API (`@google/generative-ai`), PDF.js (`pdfjs-dist`)
+
+**Project Root:** All app code lives inside the `/app` directory.
 
 **Git Rule:** Every sub-branch below = 1 Pull Request. Never merge directly to `main`.
 
 ---
 
-## Project Setup (Do First, Together)
+## Project Structure Overview
 
-```bash
-npx create-react-app ai-mock-interview
-cd ai-mock-interview
-npm install @supabase/supabase-js react-router-dom
+```
+app/
+├── public/
+├── src/
+│   ├── main.jsx                    # App entry point
+│   ├── App.jsx                     # Router + AuthProvider + all routes
+│   ├── App.css                     # Global styles
+│   ├── index.css                   # Base CSS reset/variables
+│   ├── lib/
+│   │   ├── supabase.js             # Supabase client init
+│   │   └── gemini.js               # Gemini AI client + model selection + helpers
+│   ├── contexts/
+│   │   └── AuthContext.jsx          # Auth state, signUp/signIn/signOut/resetPassword
+│   ├── components/
+│   │   ├── Layout.jsx              # Sidebar + main content wrapper
+│   │   ├── Sidebar.jsx             # Left navigation (Dashboard, New Interview, etc.)
+│   │   ├── Navbar.jsx              # Top nav (alternate, used in Layout)
+│   │   └── ProtectedRoute.jsx      # Redirects unauthenticated users to /auth
+│   └── pages/
+│       ├── AuthPage.jsx            # Login / Sign Up / Forgot Password (tabbed)
+│       ├── DashboardPage.jsx       # Landing page: stats, quick actions, recent sessions
+│       ├── ProfilePage.jsx         # Resume upload (PDF parsing) + Job Description textarea
+│       ├── InterviewSetupPage.jsx  # Configure new session (type, difficulty, questions, follow-ups)
+│       ├── InterviewSessionPage.jsx# Live interview: AI questions, answer input, real-time feedback
+│       ├── SessionSummaryPage.jsx  # Post-interview: overall score, strengths, improvements, transcript
+│       ├── HistoryPage.jsx         # Table of all past sessions with delete/resume/summary links
+│       ├── QuestionBankPage.jsx    # Curated practice questions with search/filter
+│       └── SettingsPage.jsx        # AI model picker + account display name
+├── supabase/
+│   └── schema.sql                  # Full database schema (profiles, interview_sessions, session_questions, RLS)
+├── package.json
+├── vite.config.js
+└── .env                            # VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_GEMINI_API_KEY
 ```
 
-Create a shared Supabase project. One person sets up the initial `main` branch with:
+---
 
-- `/src/App.jsx` — base router shell
-- `/src/supabaseClient.js` — empty placeholder
-- `/src/components/` — empty folder
-- `/src/pages/` — empty folder
-- `/src/context/` — empty folder
-- `.env` with `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`
+## Database Schema (Supabase)
 
-Push this skeleton to `main`. Everyone pulls before starting their feature.
+Three tables, all with Row Level Security enabled:
+
+**`profiles`** — one row per user, auto-created on signup via trigger
+- `id` (uuid, PK, FK → auth.users), `email`, `full_name`, `resume_text`, `resume_filename`, `job_description`, `created_at`, `updated_at`
+
+**`interview_sessions`** — one row per interview attempt
+- `id` (uuid, PK), `user_id` (FK → profiles), `interview_type`, `difficulty`, `num_questions`, `follow_up_enabled`, `industry`, `role_title`, `status` (active/paused/completed), `overall_score`, `strengths` (jsonb), `improvements` (jsonb), `started_at`, `completed_at`, `created_at`
+
+**`session_questions`** — one row per question in a session
+- `id` (uuid, PK), `session_id` (FK → interview_sessions), `question_number`, `question_text`, `user_answer`, `score`, `feedback_strengths` (jsonb), `feedback_improvements` (jsonb), `feedback_ideal`, `asked_at`, `answered_at`
+
+RLS policies ensure every SELECT/INSERT/UPDATE/DELETE is scoped to `auth.uid() = user_id` (or through a join for `session_questions`).
+
+The full SQL is in `app/supabase/schema.sql`.
 
 ---
 
 ## F-01: User Management & Security
 
-**Owner:** 1 person
 **Main Branch Path:** `feature/user-management/`
 
 ```
 feature/user-management/
 ├── auth-base
-│   ├── Supabase Client initialization
-│   └── AuthContext.jsx
+│   ├── Supabase client init (lib/supabase.js)
+│   └── AuthContext with session management (contexts/AuthContext.jsx)
 │
 ├── auth-ui
-│   ├── Login screen
-│   ├── Sign Up screen
-│   └── Basic form validation
+│   ├── Tabbed Login / Sign Up form (pages/AuthPage.jsx)
+│   ├── Forgot password flow (inline in AuthPage)
+│   └── Form validation (email, password match, terms checkbox)
 │
 ├── route-security
-│   ├── ProtectedRoute.jsx
-│   └── App.jsx guards
+│   ├── ProtectedRoute component (components/ProtectedRoute.jsx)
+│   └── Route definitions in App.jsx (public /auth, protected everything else)
 │
 └── db-rls
-    ├── RLS policies
-    └── Postgres data isolation
+    ├── profiles table + auto-create trigger
+    ├── RLS policies on all tables
+    └── All SQL in supabase/schema.sql
 ```
 
 ### Branch 1: `feature/user-management/auth-base`
 
-**Files to create/edit:**
+**What to build:**
 
-- **`src/supabaseClient.js`** — Initialize Supabase client using env vars (`createClient(url, anonKey)`)
-- **`src/context/AuthContext.jsx`** — React context that:
-  - Stores current `user` and `session` in state
-  - On mount, calls `supabase.auth.getSession()` to restore session
-  - Subscribes to `supabase.auth.onAuthStateChange()` to react to login/logout
-  - Exposes `signUp()`, `signIn()`, `signOut()`, `resetPassword()` functions
-  - Provides `loading` boolean for initial session check
-- **`src/App.jsx`** — Wrap entire app in `<AuthProvider>`
+- **`app/src/lib/supabase.js`** — Create a Supabase client using `createClient()` with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from environment variables. Export it as `supabase`.
+- **`app/src/contexts/AuthContext.jsx`** — React context that:
+  - Holds `user`, `session`, and `loading` state
+  - On mount: calls `supabase.auth.getSession()` to restore any existing session
+  - Subscribes to `supabase.auth.onAuthStateChange()` so state updates on login/logout
+  - Exposes `signUp()`, `signIn()`, `signOut()`, `resetPassword()` — all thin wrappers around the Supabase auth methods
+  - Exports `useAuth()` hook for consuming components
+- **`app/src/App.jsx`** — Wrap the entire app in `<AuthProvider>` so all pages can access auth state
 
-**What this achieves:** Any component anywhere in the app can call `useAuth()` to get the current user or trigger login/logout. This is the foundation everything else depends on.
+**Covers:** FR-01-01, FR-01-03, FR-01-05 (Supabase handles hashing), FR-01-08 (session management)
 
 ---
 
 ### Branch 2: `feature/user-management/auth-ui` *(depends on auth-base)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/pages/LoginPage.jsx`** — Contains a tabbed or toggled view with two modes:
-  - **Login mode:** email input, password input (masked), "Remember me" checkbox, "Forgot password?" link, "Log In" button, link to switch to Sign Up
-  - **Sign Up mode:** full name input (optional), email input, password input, confirm password input, terms checkbox, "Sign Up" button, note about verification email
-- **`src/pages/ForgotPasswordPage.jsx`** (or modal) — email input + "Send reset link" button, shows confirmation message after submit
-- **Validation logic** (inline or `src/utils/validation.js`):
-  - Email format check (regex or HTML5 `type="email"`)
-  - Password minimum length
-  - Confirm password must match
-  - Terms checkbox required for sign up
-  - Inline error messages beneath each field
-  - Banner for auth errors ("Invalid credentials", etc.)
+- **`app/src/pages/AuthPage.jsx`** — Single page with a tabbed card containing:
+  - **Login mode:** email input, password input (masked, min 6 chars), "Remember me" checkbox, "Forgot password?" link, "Log In" button
+  - **Sign Up mode:** full name input, email input, password input, confirm password input, terms checkbox (required), "Sign Up" button, success message about verification email
+  - **Forgot password mode:** email input, "Send Reset Link" button, confirmation message ("If an account exists, you'll receive an email"), back-to-login link
+  - Validation: password mismatch check, inline error banner for auth failures, disabled button while loading
+  - If user is already logged in, auto-redirect to `/dashboard`
 
-**What this achieves:** FR-01-01, FR-01-02, FR-01-03, FR-01-04, FR-01-05. Users can create accounts and log in. Supabase handles email verification, password hashing, and token management automatically.
+**Covers:** FR-01-01, FR-01-02, FR-01-03, FR-01-04
 
 ---
 
 ### Branch 3: `feature/user-management/route-security` *(depends on auth-base)*
 
-**Files to create/edit:**
+**What to build:**
 
-- **`src/components/ProtectedRoute.jsx`** — Wrapper component that:
-  - Reads `user` and `loading` from `useAuth()`
-  - If `loading` → shows spinner/loading screen
-  - If no `user` → redirects to `/login` using `<Navigate>`
-  - If `user` exists → renders `<Outlet />` or `children`
-- **`src/App.jsx`** — Set up React Router with:
-  - Public routes: `/login`, `/forgot-password`
-  - Protected routes (wrapped in `<ProtectedRoute>`): `/dashboard`, `/profile`, `/interview/*`, `/history`
-  - Default redirect: unauthenticated → `/login`, authenticated → `/dashboard`
+- **`app/src/components/ProtectedRoute.jsx`** — Checks `useAuth()` for a `user`. If none, redirects to `/auth` (preserving the intended destination in location state). Otherwise renders `children`.
+- **`app/src/App.jsx`** — Define all routes:
+  - Public: `/auth`
+  - Protected (each wrapped in `<ProtectedRoute><Layout>...</Layout></ProtectedRoute>`): `/dashboard`, `/setup`, `/session/:id`, `/summary/:id`, `/profile`, `/practice`, `/history`, `/settings`
+  - Default `/` redirects to `/dashboard`
 
-**What this achieves:** FR-01-07, FR-01-08. Nobody can access app features without logging in. Session expiry handled by Supabase.
+**Covers:** FR-01-07, FR-01-08
 
 ---
 
 ### Branch 4: `feature/user-management/db-rls`
 
-**No React files** — this is Supabase dashboard / SQL work:
+**What to build:**
 
-- Enable Row Level Security on every table (`profiles`, `resumes`, `job_descriptions`, `sessions`, `transcripts`, `feedback`)
-- Write RLS policies:
-  - `SELECT`: `auth.uid() = user_id`
-  - `INSERT`: `auth.uid() = user_id`
-  - `UPDATE`: `auth.uid() = user_id`
-  - `DELETE`: `auth.uid() = user_id`
-- Save all SQL as a migration file: `supabase/migrations/001_rls_policies.sql`
-- Create the `profiles` table: `id (uuid, FK to auth.users)`, `full_name`, `created_at`
-- Set up a trigger: on new user signup → auto-insert into `profiles`
+- **`app/supabase/schema.sql`** — SQL file containing:
+  - `profiles` table creation with FK to `auth.users`
+  - `handle_new_user()` trigger function that auto-inserts a profile row on signup
+  - RLS enabled on `profiles`, `interview_sessions`, `session_questions`
+  - RLS policies: each table scoped to `auth.uid() = user_id` (session_questions uses a subquery join through interview_sessions)
 
-**What this achieves:** FR-01-06. User A can never see User B's data, even with direct API calls.
+**Covers:** FR-01-06
 
 ---
 
 ## F-02: Profile & Document Management
 
-**Owner:** 1 person
 **Main Branch Path:** `feature/profile-docs/`
 
 ```
 feature/profile-docs/
 ├── upload-ui
-│   ├── Resume upload component (PDF/DOCX/paste)
-│   ├── Job Description input component
-│   └── File type validation
+│   ├── Resume section: PDF upload button + manual paste textarea
+│   ├── Job Description section: paste textarea
+│   └── Status display (filename shown when uploaded)
 │
 ├── parsing-engine
-│   ├── PDF.js integration
-│   └── Text extraction from uploaded files
+│   ├── PDF.js integration (pdfjs-dist)
+│   ├── ArrayBuffer → page-by-page text extraction
+│   └── Extracted text populates the resume textarea
 │
 └── crud-logic
-    ├── Save resume & JD to Supabase
-    ├── View current resume & JD
-    ├── Replace / delete resume & JD
-    └── Profile page state management
+    ├── Load profile data on mount (supabase select from profiles)
+    ├── Save all changes via upsert to profiles table
+    └── Resume text + filename + job description stored on profiles row
 ```
 
 ### Branch 1: `feature/profile-docs/upload-ui`
 
-**Files to create:**
+**What to build:**
 
-- **`src/pages/ProfilePage.jsx`** — Main profile page layout with two sections:
-  - **Resume section:** shows current resume status (Uploaded / Missing), upload button, "or paste text" textarea, delete button
-  - **Job Description section:** shows current JD status, text area to type/paste JD, upload button for JD file, delete button
-- **`src/components/FileUpload.jsx`** — Reusable file upload component that:
-  - Accepts `accept` prop (e.g., `.pdf,.docx`)
-  - Shows file name after selection
-  - Validates file type and size (reject > ~5MB)
-  - Calls `onFileSelect` callback with the file
-- **`src/components/ResumeStatus.jsx`** — Status card: "Resume: Uploaded" or "Resume: Missing — Upload one to get started"
-- **`src/components/JDStatus.jsx`** — Same pattern for job description
+- **`app/src/pages/ProfilePage.jsx`** — Page with two-column layout:
+  - **Resume section (left card):** "Upload PDF Resume" button (hidden file input, accepts `.pdf`), displays current filename if one exists, large textarea for manual paste (clears filename when used)
+  - **Job Description section (right card):** large textarea for pasting JD text, description explaining this is optional but helps AI
+  - "Save All Changes" button at the bottom
+  - Success/error message banner with auto-dismiss
 
-**What this achieves:** FR-02-01, FR-02-02. Users have a clear place to manage their documents.
+**Covers:** FR-02-01, FR-02-02, FR-02-03
 
 ---
 
 ### Branch 2: `feature/profile-docs/parsing-engine` *(depends on upload-ui)*
 
-**Install:** `npm install pdfjs-dist`
+**What to build:**
 
-**Files to create:**
+- **Inside `app/src/pages/ProfilePage.jsx`** — File upload handler that:
+  - Validates the file is a PDF (`file.type !== 'application/pdf'`)
+  - Reads the file as `ArrayBuffer`
+  - Uses `pdfjs-dist` to load the document (`pdfjsLib.getDocument(arrayBuffer).promise`)
+  - Loops through each page: `page.getTextContent()` → concatenates all `item.str` values
+  - Sets the extracted text into the resume textarea and stores the filename
+  - Shows error message if parsing fails, suggesting manual paste
+  - **Worker setup:** imports the PDF.js worker via `pdfjs-dist/build/pdf.worker.mjs?url` and sets `GlobalWorkerOptions.workerSrc`
 
-- **`src/utils/parsePDF.js`** — Function that:
-  - Takes a `File` object
-  - Uses PDF.js to load the file as ArrayBuffer
-  - Iterates through each page, calls `page.getTextContent()`
-  - Concatenates all text items into a single string
-  - Returns the extracted text
-- **`src/utils/parseDocument.js`** — Router function that:
-  - If PDF → calls `parsePDF()`
-  - If plain text / pasted → returns as-is
-  - If DOCX → use `mammoth` library or inform user to paste text
-  - Returns `{ rawText, fileName, fileType }`
-
-**What this achieves:** FR-02-04. The extracted text becomes the context the AI uses to generate tailored questions.
+**Covers:** FR-02-04
 
 ---
 
-### Branch 3: `feature/profile-docs/crud-logic` *(depends on upload-ui + parsing-engine)*
+### Branch 3: `feature/profile-docs/crud-logic` *(depends on upload-ui)*
 
-**Supabase tables** (migration `002_documents.sql`):
+**What to build:**
 
-- `resumes`: `id`, `user_id`, `file_name`, `raw_text`, `created_at`, `updated_at`
-- `job_descriptions`: `id`, `user_id`, `title`, `raw_text`, `created_at`, `updated_at`
-- Optionally store the actual file in Supabase Storage bucket `documents`
+- **Inside `app/src/pages/ProfilePage.jsx`** — Data layer:
+  - `loadProfile()`: on mount, fetches the user's row from `profiles` table, populates `resumeText`, `resumeFilename`, `jobDescription` state
+  - `saveProfile()`: upserts to `profiles` with `id`, `email`, `full_name`, `resume_text`, `resume_filename`, `job_description`, `updated_at`
+  - All document data is stored directly on the `profiles` row (no separate tables for resumes/JDs)
 
-**Files to create/edit:**
-
-- **`src/services/resumeService.js`** — Functions:
-  - `saveResume(userId, fileName, rawText)` — upsert into `resumes` table
-  - `getResume(userId)` — fetch current resume
-  - `deleteResume(userId)` — delete from table and storage
-- **`src/services/jdService.js`** — Same pattern:
-  - `saveJD(userId, title, rawText)`
-  - `getJD(userId)` or `getJDs(userId)` if supporting multiple
-  - `deleteJD(userId, jdId)`
-- **`src/pages/ProfilePage.jsx`** — Wire everything up:
-  - On mount: fetch current resume and JD, display status
-  - On upload: parse file → `saveResume()` → update UI
-  - On paste: `saveResume()` with pasted text
-  - On delete: `deleteResume()` → update UI
-  - Same flow for JD
-  - Show success/error toasts
-
-**What this achieves:** FR-02-03. Full CRUD lifecycle for both documents.
+**Covers:** FR-02-03
 
 ---
 
 ## F-03: Interview Session Management
 
-**Owner:** 1 person
 **Main Branch Path:** `feature/interview-mgmt/`
 
 ```
 feature/interview-mgmt/
 ├── session-setup
-│   ├── New Interview configuration screen
-│   ├── Resume/JD selector dropdowns
-│   ├── Interview type selector (Behavioral/Technical/Mixed)
-│   ├── Difficulty selector
-│   ├── Question count input
-│   └── Follow-up toggle
+│   ├── New Interview config page (pages/InterviewSetupPage.jsx)
+│   ├── Industry + role title text inputs
+│   ├── Interview type radio (behavioral/technical/mixed)
+│   ├── Difficulty dropdown (easy/medium/hard)
+│   ├── Question count slider (1–10)
+│   ├── Follow-up toggle checkbox
+│   └── Warning if no resume/JD uploaded
 │
 ├── session-logic
-│   ├── Create session record in DB
-│   ├── Start session (status = active)
-│   ├── Pause session (status = paused)
-│   ├── End session (status = completed)
-│   └── Timestamp tracking per question
+│   ├── Insert new row into interview_sessions on start
+│   ├── Navigate to /session/:id
+│   ├── Session completion: calculate overall_score, update status
+│   └── Timestamp tracking (started_at, completed_at, asked_at, answered_at)
 │
 └── session-ui
-    ├── Main interview interface
-    ├── Question display card
-    ├── Answer text area
-    ├── Progress tracker (Q3/10)
-    ├── Submit / Pause / End controls
-    └── Timer (optional)
+    ├── Two-column interview layout
+    ├── Left: question card + answer textarea + submit/exit controls
+    ├── Right: feedback panel (score, strengths, improvements)
+    ├── Progress display (Question X of Y)
+    └── Resume from where user left off (unanswered question detection)
 ```
 
 ### Branch 1: `feature/interview-mgmt/session-setup`
 
-**Files to create:**
+**What to build:**
 
-- **`src/pages/NewInterviewPage.jsx`** — Step-by-step setup form:
-  - **Step 1 — Context:**
-    - Resume dropdown (fetches from `resumes` table, default: most recent)
-    - JD dropdown (fetches from `job_descriptions` table, optional)
-    - If no resume: warning + link to Profile, or "Proceed without resume"
-    - Optional: industry dropdown + role title dropdown (hardcoded lists fine)
-  - **Step 2 — Settings:**
-    - Interview type: radio buttons — Behavioral / Technical / Mixed
-    - Difficulty: dropdown — Easy / Medium / Hard
-    - Number of questions: number input or slider (min 3, max 20, default 10)
-    - Toggle: "Enable follow-up questions" (on by default)
-    - Toggle: "Time limit per question" (optional, off by default)
-  - **Step 3 — Confirm & Start:**
-    - Summary of all selections
-    - "Start Interview" button
-    - Note: "You can pause and resume later."
-- **`src/utils/sessionConfig.js`** — Validation: question count in range, resume required or explicitly skipped
+- **`app/src/pages/InterviewSetupPage.jsx`** — Form page (max-width 600px centered) with two cards:
+  - **Context & Role card:**
+    - Industry text input (optional, e.g. "Software Engineering, Finance...")
+    - Target Role / Job Title text input
+    - Warning banner if profile has no resume_text and no job_description
+  - **Interview Settings card:**
+    - Interview type: `<select>` with Behavioral / Technical / Mixed
+    - Difficulty: `<select>` with Easy / Medium / Hard
+    - Number of questions: range slider (min 1, max 10, default 5) with label showing current value
+    - "Enable AI Follow-up Questions" checkbox (default on)
+  - "Start Interview" button — validates that user has either a resume or a role title specified
+  - On submit: inserts a row into `interview_sessions`, then navigates to `/session/:id`
 
-**What this achieves:** FR-03-01, FR-03-02, FR-04-05. Users configure exactly what kind of interview they want.
+**Covers:** FR-03-01, FR-03-02, FR-04-05
 
 ---
 
 ### Branch 2: `feature/interview-mgmt/session-logic` *(depends on session-setup)*
 
-**Supabase tables** (migration `003_sessions.sql`):
+**What to build:**
 
-- `sessions`: `id`, `user_id`, `resume_id (nullable)`, `jd_id (nullable)`, `interview_type`, `difficulty`, `num_questions`, `follow_ups_enabled`, `time_limit`, `status` (enum: active/paused/completed), `started_at`, `paused_at`, `completed_at`, `created_at`
-- `transcript_entries`: `id`, `session_id`, `question_number`, `question_text`, `answer_text`, `asked_at` (timestamp), `answered_at` (timestamp), `is_follow_up` (boolean)
+- **Session creation** (in InterviewSetupPage): insert into `interview_sessions` with `user_id`, `interview_type`, `difficulty`, `num_questions`, `follow_up_enabled`, `industry`, `role_title`, `status: 'active'`
+- **Session loading** (in InterviewSessionPage): on mount, fetch the session row + profile (resume/JD) + all existing `session_questions` for this session, ordered by `question_number`
+- **Resume detection:** find the first unanswered question to resume from, or if all answered and count < num_questions, set index to generate next
+- **Session completion** (`completeInterview` function): calculate average score across all answered questions (score * 10 for percentage), update session with `status: 'completed'`, `overall_score`, `completed_at`, then navigate to `/summary/:id`
+- **Timestamp tracking:** `asked_at` set on question insert, `answered_at` set on answer submit
 
-**Files to create:**
-
-- **`src/services/sessionService.js`** — Functions:
-  - `createSession(config)` — insert into `sessions` with status `active`, return session ID
-  - `pauseSession(sessionId)` — update status to `paused`, set `paused_at`
-  - `resumeSession(sessionId)` — update status back to `active`
-  - `endSession(sessionId)` — update status to `completed`, set `completed_at`
-  - `getSession(sessionId)` — fetch session with config
-  - `getActiveSessions(userId)` — fetch paused/active sessions for resume-ability
-  - `saveTranscriptEntry(sessionId, entry)` — insert question/answer with timestamps
-  - `getTranscript(sessionId)` — fetch all entries ordered by `question_number`
-
-**What this achieves:** FR-03-03, FR-03-04. All session state is persisted in the database.
+**Covers:** FR-03-03, FR-03-04
 
 ---
 
 ### Branch 3: `feature/interview-mgmt/session-ui` *(depends on session-logic)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/pages/InterviewPage.jsx`** — Main interview screen, two-column layout:
-  - **Header bar:** session title ("Mock Interview: Mixed"), progress ("Q3/10"), optional countdown timer
-  - **Left column (main):**
-    - Question card: displays current question text
-    - Answer textarea: large multiline input
-    - Control buttons: "Submit Answer" (primary), "Pause" (secondary), "End Session" (danger/red)
-  - **Right column (side panel):** placeholder for now — will be filled by F-05. Show "Submit your answer to get feedback" as placeholder
-- **`src/components/QuestionCard.jsx`** — Displays question text, question number, optional "follow-up" badge
-- **`src/components/ProgressBar.jsx`** — Shows `currentQuestion / totalQuestions` visually
-- **`src/components/InterviewControls.jsx`** — Submit, Pause, End buttons with states:
-  - Submit disabled if answer textarea empty
-  - Pause → confirmation modal → saves state → redirect to dashboard
-  - End → confirmation modal → `endSession()` → redirect to summary
-- **`src/components/Timer.jsx`** (optional) — Countdown per question if time limit configured
+- **`app/src/pages/InterviewSessionPage.jsx`** — Full-height two-column layout:
+  - **Header:** interview type title + "Question X of Y" progress text + "Exit" button (returns to dashboard)
+  - **Left column (main card):**
+    - Question text displayed with "Q:" prefix
+    - Large textarea for user's answer (disabled after submission)
+    - "Submit Answer" button (disabled if empty or already evaluating)
+    - After answer is evaluated: "Next Question" button (or "Finish" on last question)
+    - Loading states: "Loading AI Question..." while generating, "Evaluating..." while scoring
+  - **Right column (feedback card):**
+    - Before submit: "Submit your answer to see feedback."
+    - After submit: score display (X/10), strengths bullet list, improvements bullet list
+  - Error handling: "AI generation failed" message with retry option
 
-**Flow logic in InterviewPage:**
-
-1. On mount: load session config + existing transcript entries (for resumed sessions)
-2. Set `currentQuestionIndex` based on entries count
-3. On "Submit Answer": save transcript entry with timestamps → advance to next question
-4. When `currentQuestionIndex >= numQuestions`: auto-trigger end session
-
-**What this achieves:** FR-03-05. The full interview interface users interact with.
+**Covers:** FR-03-05
 
 ---
 
 ## F-04: Intelligent Interview Simulation
 
-**Owner:** 1 person
 **Main Branch Path:** `feature/ai-interviewer/`
 
 ```
 feature/ai-interviewer/
 ├── gemini-config
-│   ├── Google Generative AI SDK setup
-│   ├── API key management (.env)
-│   └── Base AI client wrapper
+│   ├── Gemini SDK setup (lib/gemini.js)
+│   ├── Model selection with localStorage persistence
+│   ├── Available models: flash-lite (default), flash, pro
+│   ├── Mock model fallback for dev without API key
+│   └── Helper exports: generateText(), generateJSON(), robustGenerateContent()
 │
 ├── context-prompting
-│   ├── System prompt construction
-│   ├── Resume + JD context injection
-│   ├── Question generation by type/difficulty
-│   └── Industry/role-aware prompting
+│   ├── First question generation using resume + role context
+│   ├── Prompt construction with interview type, difficulty, resume excerpt
+│   └── Question stored in session_questions table after generation
 │
 └── follow-up-engine
-    ├── Transcript analysis for follow-ups
-    ├── Follow-up question generation
-    └── Duplicate question prevention
+    ├── Next question generation using conversation history
+    ├── Previous questions passed as context to avoid repeats
+    └── Auto-completion when question count reached
 ```
 
 ### Branch 1: `feature/ai-interviewer/gemini-config`
 
-**Install:** `npm install @google/generative-ai`
+**What to build:**
 
-**Files to create:**
+- **`app/src/lib/gemini.js`** — AI client module:
+  - Initialize `GoogleGenerativeAI` with `VITE_GEMINI_API_KEY`
+  - Define `AVAILABLE_MODELS` object: `gemini-2.5-flash-lite` (default), `gemini-2.5-flash`, `gemini-2.5-pro`
+  - Model selection persisted in `localStorage` via `getSelectedModel()` / `setSelectedModel()`
+  - `getModel()` factory: returns real Gemini model or a mock model if no API key (mock returns hardcoded example responses for local dev)
+  - Export helpers:
+    - `generateText(prompt)` — calls model, returns trimmed text
+    - `generateJSON(prompt)` — calls model with `responseMimeType: "application/json"`, parses and returns JSON
+    - `robustGenerateContent(prompt)` — raw text response
+  - **`app/src/pages/SettingsPage.jsx`** — Settings page with radio cards for model selection + display name field, saves to localStorage + profiles table
 
-- **`.env` additions:** `REACT_APP_GEMINI_API_KEY=your_key_here`
-- **`src/services/aiClient.js`** — Initialize and export the Gemini client:
-  - Import `GoogleGenerativeAI` from the SDK
-  - Create instance with API key from env
-  - Export `getModel()` → returns `genAI.getGenerativeModel({ model: "gemini-pro" })`
-  - Export `generateContent(prompt)` → calls model, returns text response
-  - Include error handling for API errors and rate limits
-
-> **Note:** Calling AI API from frontend exposes your API key. For a course project this is acceptable. In production, route through a backend proxy.
-
-**What this achieves:** A single reusable AI client that both F-04 and F-05 use.
+**Covers:** Gemini SDK integration, model flexibility
 
 ---
 
 ### Branch 2: `feature/ai-interviewer/context-prompting` *(depends on gemini-config)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/services/promptBuilder.js`** — Functions to construct prompts:
-  - `buildInterviewPrompt({ resumeText, jdText, interviewType, difficulty, numQuestions, industry, role })` — Returns a structured prompt:
-    ```
-    You are an expert interviewer conducting a {type} interview for a {role} position.
-    Difficulty level: {difficulty}.
+- **First question generation** (in InterviewSessionPage, `generateFirstQuestion` function):
+  - Builds prompt: "You are an expert interviewer. Role: {role_title}. Context: {first 1000 chars of resume_text}. Generate the first question. Return text only."
+  - Calls `generateText(prompt)`
+  - Inserts result into `session_questions` with `question_number: 1`
+  - Auto-triggers after session loads if no questions exist yet (with a 500ms debounce guard)
 
-    Candidate's resume:
-    {resumeText}
-
-    Job description:
-    {jdText}
-
-    Generate {numQuestions} interview questions that:
-    - Are tailored to the candidate's experience and the job requirements
-    - Match the {type} interview style
-    - Match {difficulty} difficulty level
-    - Cover different aspects of the role
-
-    Return as JSON array: [{ "question": "...", "topic": "..." }]
-    ```
-  - Handle missing context gracefully (no resume → generic questions for role, no JD → resume only)
-- **`src/services/interviewAI.js`** — Orchestrator:
-  - `generateQuestions(sessionConfig, resumeText, jdText)` — Calls `buildInterviewPrompt()` → `generateContent()` → parse JSON → return question array
-  - Parse AI response: try `JSON.parse`, strip markdown code blocks if present
-  - Validate: ensure each item has a `question` field, correct count
-
-**What this achieves:** FR-04-01, FR-04-05. Questions tailored to the specific user and role.
+**Covers:** FR-04-01
 
 ---
 
 ### Branch 3: `feature/ai-interviewer/follow-up-engine` *(depends on context-prompting)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/services/followUpEngine.js`** — Functions:
-  - `generateFollowUp({ previousQuestion, userAnswer, resumeText, jdText, askedQuestions })` — Prompt:
-    ```
-    You are conducting a follow-up in an interview.
+- **Next question generation** (in InterviewSessionPage, `generateNextQuestion` function):
+  - Checks if question count has been reached → if so, calls `completeInterview()` instead
+  - Builds prompt: "Interviewer conducting {type} interview. Context: {first 500 chars resume}. History: {all previous question texts joined by '|'}. Generate next question. Text only."
+  - Calls `generateText(prompt)`
+  - Inserts into `session_questions` with `question_number: prevQuestions.length + 1`
+  - Advances `currentQuestionIndex` and clears the answer textarea
+  - Previous questions are passed in the prompt to prevent repeats
 
-    Previous question: {previousQuestion}
-    Candidate's answer: {userAnswer}
-
-    Generate ONE follow-up question that:
-    - Digs deeper into something they mentioned
-    - Or probes an area they didn't fully address
-    - Is different from these already-asked questions: {askedQuestions}
-
-    Return only the follow-up question text.
-    ```
-  - `shouldGenerateFollowUp(sessionConfig, currentQuestionIndex)` — Logic:
-    - Only if `follow_ups_enabled` is true
-    - Not on the last question
-    - Every 2-3 questions, or based on answer quality
-  - `getAskedQuestions(transcript)` — Extract all questions already asked (prevents repeats)
-- **`src/pages/InterviewPage.jsx`** — Update the flow:
-  - After submit, check `shouldGenerateFollowUp()`
-  - If yes → `generateFollowUp()` → display as next question (mark `is_follow_up: true`)
-  - If no → show next pre-generated question
-  - On AI error → fall back to next pre-generated question
-
-**What this achieves:** FR-04-02, FR-04-03, FR-04-04. Dynamic interview, not a static question list.
+**Covers:** FR-04-02, FR-04-03
 
 ---
 
 ## F-05: AI-Powered Feedback
 
-**Owner:** 1 person
 **Main Branch Path:** `feature/ai-feedback/`
 
 ```
 feature/ai-feedback/
 ├── evaluation-logic
-│   ├── Answer grading prompt
-│   ├── Rubric (clarity, relevance, completeness)
-│   ├── Score parsing from AI response
-│   └── Strengths/gaps extraction
+│   ├── Answer evaluation prompt (returns JSON: score, strengths, improvements, idealOutline)
+│   ├── Uses generateJSON() from gemini.js
+│   ├── Score + feedback saved to session_questions row
+│   └── Rubric: score 1-10, strengths array, improvements array
 │
 ├── feedback-panel-ui
-│   ├── Score display (e.g., 7/10)
+│   ├── Right-column panel in InterviewSessionPage
+│   ├── Score display (X/10)
 │   ├── Strengths bullet list
 │   ├── Improvements bullet list
-│   ├── "Show ideal outline" button
-│   └── Integration into InterviewPage right panel
+│   └── States: placeholder → loading → feedback → error
 │
 └── summary-generator
-    ├── Session summary page
-    ├── Overall score calculation
-    ├── Aggregated strengths & improvements
-    ├── Full transcript review (collapsible)
-    └── "Start Another Interview" action
+    ├── SessionSummaryPage.jsx
+    ├── Overall score percentage display
+    ├── Aggregated top 3 strengths + top 3 improvements (deduplicated)
+    ├── Full transcript: each Q with answer, score, and ideal approach
+    └── "Start Another Interview" link
 ```
 
 ### Branch 1: `feature/ai-feedback/evaluation-logic` *(depends on F-04 gemini-config)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/services/feedbackAI.js`** — Functions:
-  - `evaluateAnswer({ question, answer, resumeText, jdText, interviewType })` — Prompt:
-    ```
-    You are evaluating an interview answer.
+- **Answer evaluation** (in InterviewSessionPage, `handleAnswerSubmit` function):
+  - Builds prompt: "Evaluate answer. Q: {question_text}. A: {user_answer}. Return JSON only: {score:1-10, strengths:[], improvements:[], idealOutline:""}"
+  - Calls `generateJSON(prompt)`
+  - Updates the `session_questions` row with: `user_answer`, `score`, `feedback_strengths`, `feedback_improvements`, `feedback_ideal`, `answered_at`
+  - Updates local state so the feedback panel renders immediately
 
-    Question: {question}
-    Candidate's answer: {answer}
-    Interview type: {interviewType}
-
-    Evaluate on these criteria (each scored 1-10):
-    1. Clarity - How clearly did they communicate?
-    2. Relevance - How relevant is the answer to the question?
-    3. Completeness - How thorough is the answer?
-
-    Also provide:
-    - 2-3 specific strengths
-    - 2-3 specific areas for improvement
-    - An overall score out of 10
-
-    Return as JSON:
-    {
-      "clarity": 7, "relevance": 8, "completeness": 6, "overall": 7,
-      "strengths": ["...", "..."],
-      "improvements": ["...", "..."]
-    }
-    ```
-  - `generateIdealAnswer({ question, jdText, interviewType })` — Prompt for sample ideal answer outline (FR-05-04)
-  - `parseFeedbackResponse(aiResponse)` — Safe JSON parse with defaults on failure
-
-**Supabase table** (migration `004_feedback.sql`):
-
-- `answer_feedback`: `id`, `session_id`, `transcript_entry_id`, `clarity_score`, `relevance_score`, `completeness_score`, `overall_score`, `strengths (jsonb)`, `improvements (jsonb)`, `created_at`
-
-**Files to create:**
-
-- **`src/services/feedbackService.js`**:
-  - `saveFeedback(sessionId, entryId, feedback)` — insert into `answer_feedback`
-  - `getFeedbackForEntry(entryId)` — fetch feedback for one answer
-  - `getAllFeedbackForSession(sessionId)` — fetch all feedback for summary
-
-**What this achieves:** FR-05-01, FR-05-02. Every answer gets scored with specific feedback.
+**Covers:** FR-05-01, FR-05-02
 
 ---
 
 ### Branch 2: `feature/ai-feedback/feedback-panel-ui` *(depends on evaluation-logic)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/components/FeedbackPanel.jsx`** — Right-side panel on interview screen:
-  - **Before submit:** placeholder "Submit your answer to get feedback"
-  - **Loading:** spinner + "Analyzing your answer..."
-  - **After feedback:**
-    - Overall score (e.g., "7/10" in colored circle — green 7+, yellow 4-6, red 1-3)
-    - Sub-scores: Clarity, Relevance, Completeness (small bars or numbers)
-    - Strengths: green bullet list
-    - Improvements: orange bullet list
-    - Button: "Show Ideal Answer Outline" → calls `generateIdealAnswer()` → expandable section
-  - **Error:** "Feedback unavailable — Retry" button
-- **`src/pages/InterviewPage.jsx`** — Update:
-  - After submit: call `evaluateAnswer()` in parallel with saving transcript
-  - Pass feedback to `<FeedbackPanel />`
-  - Save to DB via `saveFeedback()`
-  - "Next Question" → feedback panel resets
+- **Right column in InterviewSessionPage** — Feedback card that shows:
+  - **Before answer submitted:** "Submit your answer to see feedback."
+  - **While evaluating:** "Evaluating..." state (button disabled)
+  - **After evaluation:** Score (X/10), strengths as `<ul>` list, improvements as `<ul>` list
+  - **On error:** "Evaluation failed." error message
 
-**What this achieves:** FR-05-01, FR-05-04. Real-time feedback during the interview.
+**Covers:** FR-05-01, FR-05-04 (ideal answer stored in `feedback_ideal`)
 
 ---
 
-### Branch 3: `feature/ai-feedback/summary-generator` *(depends on evaluation-logic + feedback-panel-ui)*
+### Branch 3: `feature/ai-feedback/summary-generator` *(depends on evaluation-logic)*
 
-**Files to create:**
+**What to build:**
 
-- **`src/pages/SessionSummaryPage.jsx`** — Displayed after ending a session:
-  - **Summary card (top):**
-    - Overall session score: average of all `overall_score` values, displayed as "74/100"
-    - Top 3 strengths: most frequently mentioned across all answers
-    - Top 3 improvements: most frequently mentioned
-  - **Action buttons:**
-    - "View Full Transcript" (scrolls or switches tab)
-    - "Start Another Interview" → `/new-interview`
-  - **Transcript section:**
-    - Collapsible list of all questions
-    - Each: question text, answer (truncated), score badge
-    - Expand: full answer, full feedback, sub-scores
-- **`src/services/summaryService.js`**:
-  - `calculateSessionSummary(feedbackArray)` — Computes:
-    - Average overall score
-    - Average per-criterion scores
-    - Top 3 strengths (count occurrences, pick most frequent)
-    - Top 3 improvements (same logic)
-- **`src/pages/InterviewPage.jsx`** — When session ends, navigate to `/session/:sessionId/summary`
+- **`app/src/pages/SessionSummaryPage.jsx`** — Post-interview review page:
+  - Fetches session row + all `session_questions` ordered by `question_number`
+  - **Overall Performance card:** large score display (e.g., "74%"), interview type + difficulty + date
+  - **Two-column strengths/improvements cards:**
+    - Collects all `feedback_strengths` and `feedback_improvements` across all questions
+    - Deduplicates with `new Set()`, shows top 3 of each
+  - **Full Transcript section:** list of all questions, each showing:
+    - Question text ("Q1: ...")
+    - User's answer in a styled block
+    - Score badge (X/10)
+    - Ideal approach text if available
+  - "Start Another Interview" link → `/setup`
+  - "Back to Dashboard" link
 
-**What this achieves:** FR-05-03. Users see overall performance and can review everything.
+**Covers:** FR-05-03
 
 ---
 
-## Dashboard (Shared — Build After F-01 is Merged)
+## Shared Pages (Built Across Features)
 
-**File:** `src/pages/DashboardPage.jsx`
+These pages span multiple features. Assign them to whoever's feature they most align with:
 
-- Quick action buttons: "New Interview", "Upload Resume", "Add Job Description"
-- Resume/JD status cards (from F-02 services)
-- Recent sessions list (from F-03 services): date, type, score, "View Summary" link
-- Empty states: no resume → warning + CTA, no sessions → "Start your first interview"
+### DashboardPage.jsx *(built as part of F-03 or shared)*
+
+- Greeting with user's first name
+- Stats row: Total Interviews, Average Score, Strongest Area (computed from all completed sessions)
+- Quick action buttons: Start New Interview (`/setup`), Practice Question Bank (`/practice`), Update Resume (`/profile`)
+- Recent Activity sidebar: last 5 sessions with type, date, score/status, links to summary or resume
+
+### HistoryPage.jsx *(built as part of F-03)*
+
+- Table of all sessions: date, type, difficulty, status, score
+- Actions per row: "Summary" link (completed) or "Resume" link (active), "Delete" button with confirmation
+
+### QuestionBankPage.jsx *(optional — built as part of F-04 or bonus)*
+
+- Hardcoded list of practice questions with category, difficulty, and target role
+- Search bar + category filter dropdown
+- "Practice" button: creates a 1-question session with the chosen question pre-injected, navigates to `/session/:id`
+
+### SettingsPage.jsx *(built as part of F-04)*
+
+- AI model radio card selector (flash-lite / flash / pro) saved to localStorage
+- Display name field saved to profiles table
+
+### Layout Components
+
+- **`Layout.jsx`** — Wraps all protected pages with `<Sidebar />` + `<main>`
+- **`Sidebar.jsx`** — Left navigation: Dashboard, New Interview, Question Bank, Analytics & History, Resume & Context, Settings, Log Out
 
 ---
 
@@ -585,36 +491,36 @@ feature/ai-feedback/
 Follow this order to avoid dependency conflicts:
 
 ```
-Phase 1 (parallel — no dependencies):
-  F-01/auth-base
-  F-04/gemini-config
+Phase 1 (no dependencies — can start in parallel):
+  feature/user-management/auth-base
+  feature/ai-interviewer/gemini-config
 
 Phase 2 (after auth-base merges):
-  F-01/auth-ui
-  F-01/route-security
-  F-01/db-rls
+  feature/user-management/auth-ui
+  feature/user-management/route-security
+  feature/user-management/db-rls
 
-Phase 3 (after Phase 2 — auth working):
-  F-02/upload-ui
-  F-03/session-setup
+Phase 3 (after Phase 2 — auth + routes + DB working):
+  feature/profile-docs/upload-ui
+  feature/interview-mgmt/session-setup
 
 Phase 4 (after their Phase 3 prereqs):
-  F-02/parsing-engine
-  F-02/crud-logic
-  F-03/session-logic
-  F-04/context-prompting
+  feature/profile-docs/parsing-engine
+  feature/profile-docs/crud-logic
+  feature/interview-mgmt/session-logic
+  feature/ai-interviewer/context-prompting
 
 Phase 5 (after Phase 4):
-  F-03/session-ui
-  F-04/follow-up-engine
-  F-05/evaluation-logic
+  feature/interview-mgmt/session-ui
+  feature/ai-interviewer/follow-up-engine
+  feature/ai-feedback/evaluation-logic
 
 Phase 6 (after Phase 5):
-  F-05/feedback-panel-ui
+  feature/ai-feedback/feedback-panel-ui
 
 Phase 7 (final):
-  F-05/summary-generator
-  Dashboard page
+  feature/ai-feedback/summary-generator
+  DashboardPage + HistoryPage + QuestionBankPage + SettingsPage
 ```
 
 ---
@@ -622,7 +528,7 @@ Phase 7 (final):
 ## PR Checklist (Every Pull Request)
 
 1. Branch named exactly as listed above
-2. PR title prefixed: `[FEAT]`, `[FIX]`, or `[DOCS]` (e.g., `[FEAT] Add PDF.js parsing for resumes`)
+2. PR title prefixed: `[FEAT]`, `[FIX]`, or `[DOCS]` (e.g., `[FEAT] Add PDF.js resume parsing`)
 3. At least 1 teammate reviews + leaves a constructive comment before merge
 4. Squash & merge to keep `main` history clean
 5. Delete the branch after merge
